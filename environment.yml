@@ -7,5 +7,9 @@ dependencies:
   - requests
   - openpyxl
   - geoplot
+  - pip
+  - pip:
+      - anthropic
+      - rapidfuzz
 prefix: 
   C:\Users\5298954\AppData\Local\miniconda3\envs\research-history-of-geography

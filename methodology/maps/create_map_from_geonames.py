@@ -1,51 +1,100 @@
 """
-Purpose: Create a map visualization from geonames data.
+Purpose: Create a map visualization from geonames coordinates.
 Creator: Carmel
 Date: 2026-08-15
 """
 
-import sys
-import os
+
 import requests
+import rdflib
+from rdflib import BNode, Graph, Literal, Namespace, URIRef
+from rdflib.namespace import RDF
+
 import pandas as pd
 import geopandas as gpd
-import geoplot as gplt
+import contextily as ctx
+import os
+from matplotlib import pyplot as plt
 
-
-def get_coordinates(geoname_id, username="robert"):
-    url = "http://api.geonames.org/getJSON"
-
-    params = {
-        "geonameId": geoname_id,
-        "username": username
-    }
-
-    try:
-        r = requests.get(url, params=params)
-        r.raise_for_status()  # Raise an error for bad responses
-        data = r.json()
-        return data.get("lat"), data.get("lng")
-    except Exception as e:
-        print(f"Error occurred while making the GeoNames request: {e}")
-        return None, None
-
+geonames = Namespace("http://sws.geonames.org/")
+geo = Namespace("http://www.opengis.net/ont/geosparql#")
 
 if __name__ == "__main__":
-    coords = get_coordinates(2750405)
-    geonames_with_coordinates_path = "methodology/maps/thesis_disambiguation_results_with_coordinates.gpkg"
-    if not os.path.exists(geonames_with_coordinates_path):
-        print(f"File {geonames_with_coordinates_path} does not exist. Creating it now.")
+    # Get all unique GeoNames IDs
 
-        spatial_path = "methodology/maps/from_thesis_disambiguation_results_with_correct_link.xlsx"
-        spatial_df = pd.read_excel(spatial_path)
+    graph = rdflib.Graph()
+    graph.bind("geonames", geonames)
+    graph.bind("geo", geo)
 
-        spatial_df["x"], spatial_df["y"] = zip(*spatial_df["correct_geonames"].apply(lambda geoname_id: get_coordinates(geoname_id)))
+    ttl_location = r"D:\Github_Repos\SGPL_Thesis_Archive\SGPL_Thesis_Knowledge_Graph.ttl"
+    
+    graph.parse(ttl_location, format="turtle")
 
-        # Convert to geopackage
-        gdf = gpd.GeoDataFrame(spatial_df, geometry=gpd.points_from_xy(spatial_df["x"], spatial_df["y"]))
-        print(gdf.head())
-        gdf.to_file(geonames_with_coordinates_path, layer="thesis_disambiguation_results", driver="GPKG")
+    def create_query(spatial_type):
+        query = r"""
+            PREFIX sgpl: <https://carmelsuchard.github.io/SGPL_Thesis_Archive/SGPLThesis_ontology#>
+            PREFIX dcterms: <http://purl.org/dc/terms/>
 
-    else: 
-        spatial_locations = gpd.read_file(geonames_with_coordinates_path, layer="thesis_disambiguation_results")
-        # gplt.pointplot(spatial_locations)
+            SELECT ?spatialtext ?geonames ?point
+            WHERE {
+                ?ref a sgpl:%s ;
+                    sgpl:spatialText ?spatialtext ;
+                    sgpl:refersToPlace ?geonames .
+                ?geonames geo:hasGeometry ?coordinate_node .
+                ?coordinate_node geo:asWKT ?point .
+            }
+            """ % spatial_type
+        return query
+
+    extent_query = create_query("SpatialExtentReference")
+    results = graph.query(extent_query)
+    spatial_extent_df = pd.DataFrame(results, columns=["spatial_text", "geonames", "point"])
+    spatial_extent_df["type"] = "Focus of a thesis"
+
+    extent_query = create_query("SpatialMentionReference")
+    results = graph.query(extent_query)
+    spatial_mention_df = pd.DataFrame(results, columns=["spatial_text", "geonames", "point"])
+    spatial_mention_df["type"] = "Mentioned in a thesis"
+
+    df = pd.concat([spatial_extent_df, spatial_mention_df], ignore_index=True)
+
+    geoseries = gpd.GeoSeries.from_wkt(df["point"])
+    gdf = gpd.GeoDataFrame(df, geometry=geoseries, crs=4326)
+
+    # Color chosen by the "type" column in the DataFrame
+    
+    # Web basemaps use Web Mercator, so reproject the points before plotting.
+    gdf = gdf.to_crs(epsg=3857)
+
+    # Draw mentions first so focus locations appear above them when they overlap.
+    plot = gdf[gdf["type"] == "Mentioned in a thesis"].plot(
+        marker="o",
+        markersize=5,
+        figsize=(10, 10),
+        alpha=0.5,
+        color="orange",
+        label="Mentioned in a thesis",
+    )
+    gdf[gdf["type"] == "Focus of a thesis"].plot(
+        ax=plot,
+        marker="o",
+        markersize=5,
+        alpha=0.5,
+        color="teal",
+        label="Focus of a thesis",
+    )
+    plot.legend(
+        title="Spatial reference type",
+        prop={"family": "DejaVu Sans", "size": 8},
+        title_fontsize=9,
+    )
+    ctx.add_basemap(plot, source=ctx.providers.Esri.WorldGrayCanvas)
+    plot.set_axis_off()
+
+    output_dir = r"D:\Github_Repos\research-history-of-geography\methodology\maps"
+    output_file = os.path.join(output_dir, "spatial_references_map_world.png")
+
+    plt.savefig(output_file, dpi=500, bbox_inches="tight")
+
+    plt.show()
+    # Save the figure to a file

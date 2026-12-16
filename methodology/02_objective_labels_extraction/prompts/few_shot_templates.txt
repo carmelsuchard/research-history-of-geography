@@ -1,0 +1,8 @@
+# Text snippets that wrap the PDFs in the user message (few-shot mode only, except FINAL_INSTRUCTION, which is used in both modes).
+# Format: NAME=text. {n} = example number, {label_json} = the correct extraction as JSON. Lines starting with # are comments.
+#
+# Message layout, few-shot:  [EXAMPLE_HEADER] [example PDF] [EXAMPLE_ANSWER]  x3  [FINAL_INSTRUCTION] [target PDF]
+# Message layout, zero-shot: [FINAL_INSTRUCTION] [target PDF]
+EXAMPLE_HEADER=Example {n} Document:
+EXAMPLE_ANSWER=Correct Extraction: {label_json}
+FINAL_INSTRUCTION=Now extract from this document:
